@@ -5,7 +5,10 @@ from pathlib import Path
 import joblib
 import pandas as pd
 
-from train_baseline import build_features, load_selected_data
+try:
+    from train_baseline import build_features, load_selected_data
+except ModuleNotFoundError:
+    from .train_baseline import build_features, load_selected_data
 
 
 WORKSPACE = Path(__file__).resolve().parents[1]

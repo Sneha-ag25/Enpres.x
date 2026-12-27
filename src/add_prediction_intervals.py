@@ -9,13 +9,22 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from train_baseline import (
-    DATA_PATH,
-    FEATURE_COLUMNS,
-    SELECTED_BUILDINGS,
-    build_features,
-    load_selected_data,
-)
+try:
+    from train_baseline import (
+        DATA_PATH,
+        FEATURE_COLUMNS,
+        SELECTED_BUILDINGS,
+        build_features,
+        load_selected_data,
+    )
+except ModuleNotFoundError:
+    from .train_baseline import (
+        DATA_PATH,
+        FEATURE_COLUMNS,
+        SELECTED_BUILDINGS,
+        build_features,
+        load_selected_data,
+    )
 
 
 WORKSPACE = Path(__file__).resolve().parents[1]

@@ -106,7 +106,8 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
     result = data.copy()
     result["electricity"] = pd.to_numeric(result["electricity"], errors="coerce")
     for column in [*WEATHER_COLUMNS, "sqm", "yearbuilt", "eui"]:
-        result[column] = pd.to_numeric(result[column], errors="coerce")
+        if column in result.columns:
+            result[column] = pd.to_numeric(result[column], errors="coerce")
 
     timestamp = result["timestamp"]
     result["hour"] = timestamp.dt.hour
@@ -131,7 +132,10 @@ def chronological_split(data: pd.DataFrame) -> tuple[pd.Timestamp, pd.Timestamp]
     return train_end, validation_end
 
 
-def make_pipeline() -> Pipeline:
+def make_pipeline(
+    numeric_features: list[str] = NUMERIC_FEATURES,
+    categorical_features: list[str] = CATEGORICAL_FEATURES,
+) -> Pipeline:
     numeric = Pipeline(
         steps=[("imputer", SimpleImputer(strategy="median"))]
     )
@@ -145,8 +149,8 @@ def make_pipeline() -> Pipeline:
     )
     preprocessor = ColumnTransformer(
         transformers=[
-            ("numeric", numeric, NUMERIC_FEATURES),
-            ("categorical", categorical, CATEGORICAL_FEATURES),
+            ("numeric", numeric, numeric_features),
+            ("categorical", categorical, categorical_features),
         ],
         remainder="drop",
     )
@@ -167,7 +171,17 @@ def metrics(actual: pd.Series, predicted: np.ndarray) -> dict[str, float]:
     }
 
 
-def main() -> None:
+def run_training(
+    numeric_features: list[str] = NUMERIC_FEATURES,
+    categorical_features: list[str] = CATEGORICAL_FEATURES,
+    model_path: Path = MODEL_PATH,
+    metrics_path: Path = METRICS_PATH,
+    report_path: Path = REPORT_PATH,
+    predictions_path: Path = PREDICTIONS_PATH,
+    excluded_features: list[str] | None = None,
+    report_title: str = "Enpres.x Baseline Evaluation",
+) -> dict:
+    feature_columns = numeric_features + categorical_features
     data = build_features(load_selected_data())
     train_end, validation_end = chronological_split(data)
 
@@ -189,13 +203,15 @@ def main() -> None:
     if train_mask.sum() == 0 or test_mask.sum() == 0:
         raise RuntimeError("The selected buildings do not provide usable train and test rows")
 
-    pipeline = make_pipeline()
-    pipeline.fit(data.loc[train_mask, FEATURE_COLUMNS], data.loc[train_mask, "electricity"])
+    pipeline = make_pipeline(
+        numeric_features=numeric_features, categorical_features=categorical_features
+    )
+    pipeline.fit(data.loc[train_mask, feature_columns], data.loc[train_mask, "electricity"])
 
     predictions = {}
     for split_name, mask in [("validation", validation_mask), ("test", test_mask)]:
         actual = data.loc[mask, "electricity"]
-        model_prediction = pipeline.predict(data.loc[mask, FEATURE_COLUMNS])
+        model_prediction = pipeline.predict(data.loc[mask, feature_columns])
         benchmark_prediction = data.loc[mask, "lag_24"].to_numpy()
         predictions[split_name] = {
             "model": metrics(actual, model_prediction),
@@ -206,19 +222,21 @@ def main() -> None:
             test_predictions = data.loc[mask, ["timestamp", "building_id", "electricity"]].copy()
             test_predictions["model_prediction"] = model_prediction
             test_predictions["same_hour_previous_day"] = benchmark_prediction
-            test_predictions.to_csv(PREDICTIONS_PATH, index=False)
+            test_predictions.to_csv(predictions_path, index=False)
 
     artifact = {
         "pipeline": pipeline,
         "selected_buildings": SELECTED_BUILDINGS,
-        "feature_columns": FEATURE_COLUMNS,
-        "numeric_features": NUMERIC_FEATURES,
-        "categorical_features": CATEGORICAL_FEATURES,
+        "feature_columns": feature_columns,
+        "numeric_features": numeric_features,
+        "categorical_features": categorical_features,
         "train_end": str(train_end),
         "validation_end": str(validation_end),
         "benchmark": "lag_24: observed same building, same hour on the previous day",
     }
-    joblib.dump(artifact, MODEL_PATH)
+    if excluded_features:
+        artifact["excluded_features"] = excluded_features
+    joblib.dump(artifact, model_path)
 
     report = {
         "selected_buildings": SELECTED_BUILDINGS,
@@ -233,15 +251,41 @@ def main() -> None:
         "test_rows": int(test_mask.sum()),
         "missing_target_rows_selected": int(data["electricity"].isna().sum()),
         "missing_target_rate_selected": float(data["electricity"].isna().mean()),
+        "feature_columns": feature_columns,
+        "numeric_features": numeric_features,
+        "categorical_features": categorical_features,
         "metrics": predictions,
         "target_missing_policy": "Missing electricity targets were excluded; no zero filling or target interpolation was used.",
         "feature_leakage_policy": "Lag and rolling features use only prior timestamps within the same building. The pipeline is fitted on train rows only.",
     }
-    METRICS_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if excluded_features:
+        report["excluded_features"] = excluded_features
+
+    # Load baseline metrics for comparison if available and running an experiment
+    baseline_metrics = None
+    if excluded_features and METRICS_PATH.exists() and metrics_path != METRICS_PATH:
+        try:
+            baseline_report = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+            baseline_metrics = baseline_report.get("metrics")
+            report["baseline_comparison"] = {
+                "baseline_model": {
+                    "validation": baseline_metrics["validation"]["model"],
+                    "test": baseline_metrics["test"]["model"],
+                },
+                "delta_test_model_mae": predictions["test"]["model"]["mae"] - baseline_metrics["test"]["model"]["mae"],
+                "delta_test_model_rmse": predictions["test"]["model"]["rmse"] - baseline_metrics["test"]["model"]["rmse"],
+                "delta_validation_model_mae": predictions["validation"]["model"]["mae"] - baseline_metrics["validation"]["model"]["mae"],
+                "delta_validation_model_rmse": predictions["validation"]["model"]["rmse"] - baseline_metrics["validation"]["model"]["rmse"],
+            }
+        except Exception:
+            baseline_metrics = None
+
+    metrics_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     test = predictions["test"]
+    val = predictions["validation"]
     report_lines = [
-        "# Enpres.x Baseline Evaluation",
+        f"# {report_title}",
         "",
         "## Scope",
         "",
@@ -252,6 +296,18 @@ def main() -> None:
         "",
         "Missing electricity targets were excluded from training and scoring. They were never replaced with zero or interpolated.",
         "",
+    ]
+    if excluded_features:
+        report_lines.extend([
+            f"**Excluded features:** {', '.join(excluded_features)}",
+            "",
+            "> [!NOTE]",
+            "> This is a controlled sensitivity experiment evaluating the baseline without the excluded features.",
+            "> It does not prove whether the original feature values leak the target.",
+            "",
+        ])
+
+    report_lines.extend([
         "## Chronological split",
         "",
         f"- Training: through `{train_end}` (**{train_mask.sum():,}** usable rows)",
@@ -264,29 +320,59 @@ def main() -> None:
         "",
         "Both methods were evaluated on exactly the same held-out test rows.",
         "",
-        "| Method | MAE | RMSE | Rows |",
-        "|---|---:|---:|---:|",
-        f"| Model | {test['model']['mae']:.4f} | {test['model']['rmse']:.4f} | {test['rows']:,} |",
-        f"| Same-hour previous-day benchmark | {test['benchmark']['mae']:.4f} | {test['benchmark']['rmse']:.4f} | {test['rows']:,} |",
-        "",
-        "## Validation results",
-        "",
-        "| Method | MAE | RMSE | Rows |",
-        "|---|---:|---:|---:|",
-        f"| Model | {predictions['validation']['model']['mae']:.4f} | {predictions['validation']['model']['rmse']:.4f} | {predictions['validation']['rows']:,} |",
-        f"| Same-hour previous-day benchmark | {predictions['validation']['benchmark']['mae']:.4f} | {predictions['validation']['benchmark']['rmse']:.4f} | {predictions['validation']['rows']:,} |",
-        "",
+    ])
+
+    if baseline_metrics:
+        orig_test = baseline_metrics["test"]["model"]
+        orig_val = baseline_metrics["validation"]["model"]
+        report_lines.extend([
+            "| Method | MAE | RMSE | Rows |",
+            "|---|---:|---:|---:|",
+            f"| Experimental model (no {', '.join(excluded_features)}) | {test['model']['mae']:.4f} | {test['model']['rmse']:.4f} | {test['rows']:,} |",
+            f"| Original baseline model (with {', '.join(excluded_features)}) | {orig_test['mae']:.4f} | {orig_test['rmse']:.4f} | {test['rows']:,} |",
+            f"| Same-hour previous-day benchmark | {test['benchmark']['mae']:.4f} | {test['benchmark']['rmse']:.4f} | {test['rows']:,} |",
+            "",
+            "## Validation results",
+            "",
+            "| Method | MAE | RMSE | Rows |",
+            "|---|---:|---:|---:|",
+            f"| Experimental model (no {', '.join(excluded_features)}) | {val['model']['mae']:.4f} | {val['model']['rmse']:.4f} | {val['rows']:,} |",
+            f"| Original baseline model (with {', '.join(excluded_features)}) | {orig_val['mae']:.4f} | {orig_val['rmse']:.4f} | {val['rows']:,} |",
+            f"| Same-hour previous-day benchmark | {val['benchmark']['mae']:.4f} | {val['benchmark']['rmse']:.4f} | {val['rows']:,} |",
+            "",
+        ])
+    else:
+        report_lines.extend([
+            "| Method | MAE | RMSE | Rows |",
+            "|---|---:|---:|---:|",
+            f"| Model | {test['model']['mae']:.4f} | {test['model']['rmse']:.4f} | {test['rows']:,} |",
+            f"| Same-hour previous-day benchmark | {test['benchmark']['mae']:.4f} | {test['benchmark']['rmse']:.4f} | {test['rows']:,} |",
+            "",
+            "## Validation results",
+            "",
+            "| Method | MAE | RMSE | Rows |",
+            "|---|---:|---:|---:|",
+            f"| Model | {val['model']['mae']:.4f} | {val['model']['rmse']:.4f} | {val['rows']:,} |",
+            f"| Same-hour previous-day benchmark | {val['benchmark']['mae']:.4f} | {val['benchmark']['rmse']:.4f} | {val['rows']:,} |",
+            "",
+        ])
+
+    report_lines.extend([
         "## Saved outputs",
         "",
-        "- `models/panther_baseline.joblib`",
-        "- `reports/baseline_metrics.json`",
-        "- `reports/baseline_test_predictions.csv`",
+        f"- `{model_path.relative_to(WORKSPACE)}`",
+        f"- `{metrics_path.relative_to(WORKSPACE)}`",
+        f"- `{predictions_path.relative_to(WORKSPACE)}`",
         "",
         "The saved model is a scikit-learn pipeline containing training-fitted preprocessing and a histogram gradient-boosting regressor. The benchmark is not a trained model; it uses the observed lag-24 value.",
         "",
-    ]
-    REPORT_PATH.write_text("\n".join(report_lines), encoding="utf-8")
+    ])
+    report_path.write_text("\n".join(report_lines), encoding="utf-8")
+    return report
 
+
+def main() -> None:
+    report = run_training()
     print(json.dumps(report, indent=2))
     print(f"MODEL={MODEL_PATH}")
     print(f"METRICS={METRICS_PATH}")

@@ -2,9 +2,6 @@
 
 Streamlit dashboard for **one-hour-ahead building electricity consumption forecasting**, evaluation, meter data-quality screening, and illustrative energy-audit workflows on five Panther-site buildings.
 
-<!-- TODO: Add dashboard screenshot here -->
-> **Dashboard Screenshot:** _Placeholder — add a screenshot at `docs/dashboard.png` (or replace this note with an image link) after capturing the running Streamlit app._
-
 ## Features
 
 - **Saved one-hour-ahead baseline forecasting:** Uses a pre-trained `HistGradientBoostingRegressor` scikit-learn pipeline (`models/panther_baseline.joblib`) with calendar, weather, building metadata, and past-only target lag features (`lag_1`, `lag_24`, and a 24-hour rolling mean). The dashboard loads saved artifacts and never retrains the model.
@@ -29,7 +26,7 @@ Streamlit dashboard for **one-hour-ahead building electricity consumption foreca
 Clone the repository and create a virtual environment:
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/Sneha-ag25/Enpres.x
 cd Enpres.x
 python -m venv .venv
 ```

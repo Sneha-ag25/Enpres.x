@@ -40,3 +40,17 @@ Both methods were evaluated on exactly the same held-out test rows.
 - `reports/baseline_test_predictions.csv`
 
 The saved model is a scikit-learn pipeline containing training-fitted preprocessing and a histogram gradient-boosting regressor. The benchmark is not a trained model; it uses the observed lag-24 value.
+
+## One-hour-ahead baseline comparison (strict common rows)
+
+The baseline model forecasts **one hour ahead** using prior observed same-building electricity (`lag_1`, `lag_24`, and a past-only 24-hour rolling mean), calendar features, weather inputs, and static building metadata.
+
+Evaluating against a naive previous-hour (`lag_1`) persistence baseline using `reports/baseline_test_predictions.csv` requires each row to have a strictly contiguous one-hour-prior observed reading for the same building. Eleven rows lack that contiguous prior observation in the test predictions file (5 first-hour rows plus 6 rows immediately following gaps), leaving **13,107** common rows (`2017-09-13 09:00:00` through `2017-12-31 23:00:00`).
+
+All three methods below were evaluated on exactly those **13,107** rows using `python src/compare_baselines.py`:
+
+| Method | MAE | RMSE | Rows |
+|---|---:|---:|---:|
+| Model (one-hour ahead) | 4.1187 | 6.8783 | 13,107 |
+| Previous-hour persistence (`lag_1`) | 5.3409 | 10.7489 | 13,107 |
+| Same-hour previous-day benchmark (`lag_24`) | 7.2907 | 12.2979 | 13,107 |

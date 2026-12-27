@@ -17,10 +17,13 @@ env/
 # Logs
 *.log
 
-# Local datasets — keep data out of GitHub
-data/
+# Local datasets — keep full datasets out of GitHub, allow slim dashboard sample and attribution
+data/*
+!data/processed/
+data/processed/*
+!data/processed/panther_electricity.csv
+!data/processed/README.md
 
 # Temporary files
 .DS_Store
 Thumbs.db
-

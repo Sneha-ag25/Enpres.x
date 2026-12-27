@@ -55,6 +55,31 @@ class Phase2ExtensionTests(unittest.TestCase):
         self.assertEqual(int(eligible["sustained_positive_hours"]), 8)
         self.assertFalse(bool(short["audit_candidate"]))
 
+    def test_audit_streak_resets_after_missing_timestamp_gap(self):
+        predictions = pd.DataFrame(
+            {
+                "timestamp": pd.to_datetime(
+                    [
+                        "2020-01-01 00:00:00",
+                        "2020-01-01 02:00:00",
+                        "2020-01-01 03:00:00",
+                        "2020-01-01 04:00:00",
+                        "2020-01-01 05:00:00",
+                    ]
+                ),
+                "building_id": "gap-building",
+                "electricity": [12.0] * 5,
+                "model_prediction": [10.0] * 5,
+            }
+        )
+
+        ranking = build_audit_ranking(
+            predictions, min_observed_hours=1, min_streak_hours=2
+        ).set_index("building_id")
+
+        self.assertEqual(int(ranking.loc["gap-building", "longest_positive_streak_hours"]), 4)
+        self.assertEqual(int(ranking.loc["gap-building", "sustained_positive_hours"]), 4)
+
     def test_retrofit_scenarios_are_separate_calculations(self):
         scenarios = build_retrofit_scenarios(pd.DataFrame({"electricity": [10.0] * 24}))
 

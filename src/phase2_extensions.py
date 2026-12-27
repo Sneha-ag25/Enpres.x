@@ -153,9 +153,18 @@ def build_audit_ranking(
     data = data.sort_values(["building_id", "timestamp"])
     data["residual"] = data["electricity"] - data["model_prediction"]
     data["positive_residual"] = data["residual"] > 0
-    data["positive_streak_hours"] = data.groupby("building_id", sort=False)[
+    positive_change = data.groupby("building_id", sort=False)["positive_residual"].transform(
+        lambda values: values.ne(values.shift(fill_value=False))
+    )
+    timestamp_gap = data.groupby("building_id", sort=False)["timestamp"].diff()
+    streak_break = positive_change | timestamp_gap.ne(pd.Timedelta(hours=1))
+    data["_streak_id"] = streak_break.groupby(data["building_id"], sort=False).cumsum()
+    streak_length = data.groupby(["building_id", "_streak_id"], sort=False)[
         "positive_residual"
-    ].transform(_positive_streak_lengths)
+    ].transform("sum")
+    data["positive_streak_hours"] = streak_length.where(
+        data["positive_residual"], 0
+    ).astype(int)
 
     rows = []
     for building_id, group in data.groupby("building_id", sort=True):

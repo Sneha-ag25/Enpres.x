@@ -225,7 +225,6 @@ def main() -> None:
         f"The held-out test period is {saved_metrics['test_start']} through {saved_metrics['test_end']}."
     )
 
-    st.subheader("Actual versus predicted consumption")
     st.subheader("Empirical 80% prediction interval")
     interval_columns = st.columns(2)
     interval_columns[0].metric("Overall test interval coverage", f"{overall_interval_coverage:.1%}")
@@ -236,7 +235,7 @@ def main() -> None:
         "The interval is calibrated from validation-period absolute residuals. "
         "80% is the nominal target; held-out test coverage may differ."
     )
-
+    st.subheader("Actual versus predicted consumption")
     chart_data = selected_predictions.tail(chart_points).copy()
     base = alt.Chart(chart_data).encode(
         x=alt.X("timestamp:T", title="Timestamp"),
